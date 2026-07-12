@@ -17,7 +17,7 @@ public class GradingEventListener {
     private final NotificationService notificationService;
 
     @KafkaListener(topics = KafkaTopics.ATTEMPT_GRADED, groupId = "notification-service",
-            containerFactory = "attemptGradedFactory", autoStartup = "${app.kafka.enabled:true}")
+            containerFactory = "attemptGradedFactory")
     public void onAttemptGraded(AttemptGradedEvent event) {
         String actionUrl = "/attempts/" + event.getAttemptUuid() + "/result";
         String quiz = event.getQuizTitle() != null ? event.getQuizTitle() : "your quiz";
@@ -46,7 +46,7 @@ public class GradingEventListener {
     }
 
     @KafkaListener(topics = KafkaTopics.ESSAY_GRADED, groupId = "notification-service",
-            containerFactory = "essayGradedFactory", autoStartup = "${app.kafka.enabled:true}")
+            containerFactory = "essayGradedFactory")
     public void onEssayGraded(EssayGradedEvent event) {
         String actionUrl = "/attempts/" + event.getAttemptUuid() + "/result";
         String quiz = event.getQuizTitle() != null ? event.getQuizTitle() : "your quiz";
