@@ -16,24 +16,39 @@ public class GradingEventListener {
 
     private final NotificationService notificationService;
 
+    /** Frontend route of a student's result page. */
+    private static String resultUrl(String attemptUuid) {
+        return "/student/results/" + attemptUuid;
+    }
+
+    /**
+     * One notification per attempt: when its result is ready. If essays still
+     * need an instructor, the essay.graded listener sends it once they're done.
+     * An auto-submitted attempt says why it was handed in.
+     */
     @KafkaListener(topics = KafkaTopics.ATTEMPT_GRADED, groupId = "notification-service",
             containerFactory = "attemptGradedFactory")
     public void onAttemptGraded(AttemptGradedEvent event) {
-        String actionUrl = "/attempts/" + event.getAttemptUuid() + "/result";
+        String actionUrl = resultUrl(event.getAttemptUuid());
         String quiz = event.getQuizTitle() != null ? event.getQuizTitle() : "your quiz";
+        boolean pending = event.getPendingReviewCount() > 0;
 
         if (event.isAutoSubmitted()) {
+            boolean tabSwitch = Boolean.TRUE.equals(event.getFlaggedSuspicious());
+            String why = tabSwitch
+                    ? "Your attempt at \"" + quiz + "\" was submitted for you after you left the quiz tab "
+                        + (event.getTabSwitchCount() != null ? event.getTabSwitchCount() : 3) + " times. "
+                    : "Time ran out on \"" + quiz + "\", so your answers were submitted. ";
             notificationService.create(event.getStudentUserId(), event.getStudentEmail(),
                     NotificationType.QUIZ_AUTO_SUBMITTED,
-                    "Quiz auto-submitted",
-                    "Your timed attempt for \"" + quiz + "\" was auto-submitted. " + resultLine(event),
+                    tabSwitch ? "Quiz submitted for you" : "Time ran out",
+                    why + (pending ? "Your result will be ready once your instructor grades the written answers."
+                                   : resultLine(event)),
                     actionUrl, event.getAttemptUuid(), "ATTEMPT");
             return;
         }
 
-        // Manual submit: only announce the final result if nothing is still
-        // awaiting manual essay grading — otherwise essay.graded will fire it.
-        if (event.getPendingReviewCount() == 0) {
+        if (!pending) {
             notificationService.create(event.getStudentUserId(), event.getStudentEmail(),
                     NotificationType.QUIZ_RESULT_READY,
                     "Result ready",
@@ -45,35 +60,35 @@ public class GradingEventListener {
         }
     }
 
+    /**
+     * Grading single essays is not news on its own; the student hears once,
+     * when the last essay is graded and the final result exists.
+     */
     @KafkaListener(topics = KafkaTopics.ESSAY_GRADED, groupId = "notification-service",
             containerFactory = "essayGradedFactory")
     public void onEssayGraded(EssayGradedEvent event) {
-        String actionUrl = "/attempts/" + event.getAttemptUuid() + "/result";
-        String quiz = event.getQuizTitle() != null ? event.getQuizTitle() : "your quiz";
-
-        notificationService.create(event.getStudentUserId(), event.getStudentEmail(),
-                NotificationType.QUIZ_GRADED,
-                "Essay graded",
-                "An essay in \"" + quiz + "\" was graded: " + event.getMarksAwarded()
-                        + "/" + event.getMaxMarks() + "."
-                        + (event.getNote() != null && !event.getNote().isBlank()
-                                ? " Note: " + event.getNote() : ""),
-                actionUrl, event.getAttemptUuid(), "ATTEMPT");
-
-        if (event.isAllEssaysGraded()) {
-            notificationService.create(event.getStudentUserId(), event.getStudentEmail(),
-                    NotificationType.QUIZ_RESULT_READY,
-                    "Result ready",
-                    "All answers for \"" + quiz + "\" have been graded. Your final result is ready.",
-                    actionUrl, event.getAttemptUuid(), "ATTEMPT");
+        if (!event.isAllEssaysGraded()) {
+            log.debug("Essay graded for attempt {}; others still pending", event.getAttemptUuid());
+            return;
         }
+        String quiz = event.getQuizTitle() != null ? event.getQuizTitle() : "your quiz";
+        notificationService.create(event.getStudentUserId(), event.getStudentEmail(),
+                NotificationType.QUIZ_RESULT_READY,
+                "Result ready",
+                "Your instructor finished grading \"" + quiz + "\". Your final result is ready.",
+                resultUrl(event.getAttemptUuid()), event.getAttemptUuid(), "ATTEMPT");
     }
 
     private String resultLine(AttemptGradedEvent e) {
         if (e.getPendingReviewCount() > 0) {
             return "Some answers are awaiting manual grading.";
         }
-        return "Score: " + e.getMarksObtained() + "/" + e.getTotalMarksPossible()
+        return "Score: " + plain(e.getMarksObtained()) + "/" + plain(e.getTotalMarksPossible())
                 + (Boolean.TRUE.equals(e.getIsPassed()) ? " (Passed)" : " (Not passed)") + ".";
+    }
+
+    /** 5.00 -> "5", 2.50 -> "2.5". */
+    private static String plain(java.math.BigDecimal v) {
+        return v == null ? "0" : v.stripTrailingZeros().toPlainString();
     }
 }
